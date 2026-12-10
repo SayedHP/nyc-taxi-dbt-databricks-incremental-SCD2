@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: nyctaxi
-    database: samples  # en Databricks "database" = catalog
+    database: samples  # Databricks Catalog
     schema: nyctaxi
     tables:
       - name: trips

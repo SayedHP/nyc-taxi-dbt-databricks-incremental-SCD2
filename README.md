@@ -50,7 +50,7 @@ nyctaxi_sim.trips_sim (source)
 
 ### 1. Simulated Source (`nyctaxi_sim` & `trips_sim`) for Incremental Testing
 
-Instead of mutating `samples.nyctaxi.trips` directly, a simulated table (`workspace.taxi_demo.trips_sim`) is created from `samples.nyctaxi.trips` and registered under the `nyctaxi_sim` source in `_sources.yml`:
+- Instead of mutating `samples.nyctaxi.trips` directly, a simulated table (`workspace.taxi_demo.trips_sim`) is created from `samples.nyctaxi.trips` and registered under the `nyctaxi_sim` source in `_sources.yml`:
 
 ```sql
 CREATE OR REPLACE TABLE workspace.taxi_demo.trips_sim AS
@@ -60,6 +60,8 @@ LIMIT 1000;
 ```
 
 Inserting new trip rows or updating fares/timestamps in `trips_sim` lets you deterministically test incremental behavior—including verifying how `daily_metrics` handles new dates, updates matching dates, or handles historical date slices (`--full-refresh` when a recreated test slice drops older dates).
+
+- **Re-aligning incremental tables after source/slice changes:** Because `daily_metrics` is incremental while `stg_trips` dynamically queries the active source (`nyctaxi.trips` vs. `nyctaxi_sim.trips_sim`), switching sources or test slices can leave `pickup_date` rows in `daily_metrics` that no longer appear in `stg_trips` and cause the `relationships` test to fail. Run `dbt build --profiles-dir . --target ci --full-refresh` (or clean up test rows first) to rebuild `daily_metrics` cleanly against the active source slice.
 
 ### 2. Incremental Refresh, `if` Condition, and `MERGE` (`WHEN MATCHED` / `WHEN NOT MATCHED`)
 

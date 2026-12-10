@@ -2,6 +2,7 @@ with source as (
 
     -- Start with {{ source('nyctaxi', 'trips') }} initially; 
     -- switch to {{ source('nyctaxi_sim', 'trips_sim') }} after creating trips_sim to test incremental refresh
+
     select * from {{ source('nyctaxi', 'trips') }}
     -- select * from {{ source('nyctaxi_sim', 'trips_sim') }}
 
