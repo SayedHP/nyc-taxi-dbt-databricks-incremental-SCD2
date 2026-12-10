@@ -1,93 +1,124 @@
-# NYC Taxi — dbt Analytics Engineering Project
-![dbt CI](https://github.com/OliveriGuido/nyc-taxi-dbt/actions/workflows/ci.yml/badge.svg)
+# NYC Taxi — dbt-databricks Analytics (Incremental Refresh & SCD Type 2)
 
-A dbt project that transforms the public `samples.nyctaxi.trips` dataset on
-Databricks into clean, tested, business-ready models following a layered
-(staging → marts) architecture.
+A **dbt Core** + **dbt-databricks** project on **Databricks** (Delta Lake & Unity Catalog) demonstrating layered (`staging → marts`) transformations, simulated incremental refresh via `nyctaxi_sim` / `trips_sim`, `MERGE` logic (`WHEN MATCHED` / `WHEN NOT MATCHED`), data quality tests, and SCD Type 2 snapshots (`scd_zones`).
 
-This is the **dbt / transformation-layer** companion to my Databricks medallion
-implementation of the same dataset:
-👉 [nyc-taxi-analytics-databricks](https://github.com/OliveriGuido/nyc-taxi-analytics-databricks)
+Adapted from the layered [nyc-taxi-dbt](https://github.com/OliveriGuido/nyc-taxi-dbt) architecture on Databricks and extended with simulated incremental testing and SCD Type 2 workflows.
 
 ---
 
 ## Stack
 
-- **dbt Core** with the **dbt-databricks** adapter
-- **Databricks** (Delta Lake, Unity Catalog) as the warehouse
-- Source data: `samples.nyctaxi.trips` (NYC yellow taxi trips)
+- **dbt Core** (`dbt-databricks`)
+- **Databricks** (Delta Lake, Unity Catalog — `workspace.taxi_demo`)
+- **Simulated source & base data**: `nyctaxi_sim` source (`workspace.taxi_demo.trips_sim`) seeded/sampled from `samples.nyctaxi.trips`
 
 ---
 
-## Architecture
+## Architecture & Incremental / SCD Type 2 Flow
 
-The project follows dbt's standard layered design. Dependencies are resolved
-automatically by dbt from the `ref()` / `source()` calls — there is no manual
-run ordering.
+Dependencies are resolved automatically via `source()` and `ref()`. `stg_trips` reads from the `nyctaxi_sim` source (`trips_sim`), feeding incremental and table marts, while `zones` feeds the SCD Type 2 snapshot `scd_zones`.
 
-```
-samples.nyctaxi.trips (source)
+```text
+samples.nyctaxi.trips (reference dataset)
+        │
+        ▼ (create / simulate test rows)
+nyctaxi_sim.trips_sim (source)
         │
         ▼
-   stg_trips (staging · view)          ← cleaning + enrichment
+   stg_trips (staging · view)               ← cleaning + derived columns (date, hour, duration)
         │
-        ├──────────────► daily_metrics (mart · incremental)
+        ├──────────────► daily_metrics (mart · incremental MERGE)
         └──────────────► hourly_patterns (mart · table)
 
-   zones (seed) ──────► scd_zones (snapshot · SCD Type 2)
+   zones (seed) ──────► scd_zones (snapshot · SCD Type 2 check strategy)
 ```
-
-![Lineage graph](docs/lineage.png)
-
----
-
 ## Layers
 
 | Layer | Object | Materialization | Purpose |
 |-------|--------|-----------------|---------|
-| Source | `nyctaxi.trips` | — | Raw NYC taxi trips |
-| Staging | `stg_trips` | view | Outlier filtering + derived columns (date, hour, duration) |
-| Mart | `daily_metrics` | **incremental** | Daily aggregated KPIs (revenue, trips, avg fare) |
-| Mart | `hourly_patterns` | table | Trip patterns by hour of day |
-| Seed | `zones` | table | Small ZIP → zone lookup dimension |
-| Snapshot | `scd_zones` | snapshot | SCD Type 2 history of the zones dimension |
+| Source | `nyctaxi_sim.trips_sim` | — | Simulated NYC taxi trips for incremental testing |
+| Staging | `stg_trips` | view | Filtering + derived columns (`pickup_date`, `pickup_hour`, trip duration) |
+| Mart | `daily_metrics` | **incremental** | Daily aggregated KPIs (`total_trips`, revenue, avg fare) via `MERGE` |
+| Mart | `hourly_patterns` | table | Trip patterns by hour of day (`pickup_hour`, `total_trips`) |
+| Seed | `zones` | table | Zone lookup seed data |
+| Snapshot | `scd_zones` | snapshot | SCD Type 2 historical tracking (`dbt_valid_from`, `dbt_valid_to`) |
 
 ---
 
-## dbt features demonstrated
+## Key Analytics Engineering Patterns
 
-- **`source()` / `ref()`** — no hardcoded table names; dependencies build the DAG.
-- **Materializations** — `view` for staging, `table` for marts, `incremental` where rebuild cost matters.
-- **Incremental model** — `daily_metrics` uses `is_incremental()` + `unique_key` to `MERGE` only the recent window instead of a full rebuild.
-- **Data tests** — `not_null`, `unique`, `accepted_values`, and `relationships` guard grain and referential integrity, run on every `dbt build`.
-- **Snapshots (SCD Type 2)** — `scd_zones` versions dimension changes with `dbt_valid_from` / `dbt_valid_to` using the `check` strategy.
-- **Docs & lineage** — `dbt docs generate` produces the lineage graph and column-level documentation.
+### 1. Simulated Source (`nyctaxi_sim` & `trips_sim`) for Incremental Testing
 
----
+Instead of mutating `samples.nyctaxi.trips` directly, a simulated table (`workspace.taxi_demo.trips_sim`) is created from `samples.nyctaxi.trips` and registered under the `nyctaxi_sim` source in `_sources.yml`:
 
-## How to run
-
-```bash
-# from the project directory, with the dbt virtualenv active
-dbt debug          # verify the Databricks connection
-dbt build          # run + test all models in dependency order
-dbt snapshot       # capture dimension changes (SCD2)
-dbt docs generate  # build documentation
-dbt docs serve     # browse docs + lineage locally
+```sql
+CREATE OR REPLACE TABLE workspace.taxi_demo.trips_sim AS
+SELECT *
+FROM samples.nyctaxi.trips
+LIMIT 1000;
 ```
 
-Connection settings live in `~/.dbt/profiles.yml` (not committed).
+Inserting new trip rows or updating fares/timestamps in `trips_sim` lets you deterministically test incremental behavior—including verifying how `daily_metrics` handles new dates, updates matching dates, or handles historical date slices (`--full-refresh` when a recreated test slice drops older dates).
+
+### 2. Incremental Refresh, `if` Condition, and `MERGE` (`WHEN MATCHED` / `WHEN NOT MATCHED`)
+
+- **`{% if is_incremental() %}`**: On subsequent runs (without `--full-refresh`), `daily_metrics` filters incoming staging records to a recent/target window (such as `pickup_date >= (SELECT MAX(pickup_date) FROM {{ this }})`) rather than scanning and rebuilding the entire table.
+- **`MERGE` with `WHEN MATCHED` and `WHEN NOT MATCHED`**: With `unique_key` configured on `daily_metrics`, `dbt-databricks` compiles a Delta `MERGE` statement against the target Delta table:
+  - **`WHEN MATCHED`**: Updates existing daily metric rows when matching `unique_key` records change within the incremental window.
+  - **`WHEN NOT MATCHED`**: Inserts newly observed keys/dates that do not yet exist in `daily_metrics`.
+
+You can inspect whether a run executed a `MERGE` or `CREATE OR REPLACE` in Databricks SQL Editor using:
+
+```sql
+DESCRIBE HISTORY workspace.taxi_demo.daily_metrics;
+```
+
+### 3. SCD Type 2 Snapshots (`scd_zones`)
+
+`scd_zones` uses dbt snapshots (`check` strategy) over the `zones` seed to preserve point-in-time history when dimension attributes change, populating `dbt_valid_from` and `dbt_valid_to` (`NULL` for currently active records).
+
+### 4. Data Quality Tests, CI/CD & Documentation (`dbt docs generate`)
+
+- Built-in tests (`not_null`, `unique`, `accepted_values`, `relationships`) validate grain, non-null constraints, valid hours (`0`–`23`), and referential integrity during `dbt build`.
+- In GitHub Actions, running `dbt docs generate --profiles-dir . --target ci` connects to the Databricks SQL warehouse (`DBT_HOST` and `DBT_HTTP_PATH` supplied via repository secrets) and queries the live Unity Catalog objects (`workspace.taxi_demo`, such as `daily_metrics`, `hourly_patterns`, `scd_zones`, and `stg_trips`) to build `manifest.json`, `catalog.json`, and `index.html`. Rather than serving docs inside the runner (which would block the job), the generated artifacts can be published with `actions/upload-artifact` or deployed to GitHub Pages, and the underlying tables can be queried directly in Databricks SQL Editor against `workspace.taxi_demo` (for example, querying `workspace.taxi_demo.daily_metrics` or running `DESCRIBE HISTORY workspace.taxi_demo.daily_metrics;`) to verify the exact data behind the documented models.
 
 ---
 
-## Production considerations
+## How to Run
 
-For a production deployment, the incremental model would run on a scheduler (e.g. dbt Cloud, Airflow, or Dagster) for daily orchestration.
+Run from the project directory (`nyc_taxi_dbt_SCD_Type2`) using your dbt environment (`dbt` or `& "$env:APPDATA\rosetta-dbt-studio\venv\Scripts\dbt.exe"` on Windows):
+
+```bash
+# 1. Verify Databricks connection & profile
+dbt debug --target dev
+
+# 2. Run + test models, seeds, and snapshots in DAG order
+dbt build --target dev
+
+# 3. Full refresh when testing shifted/recreated trip slices
+dbt build --target dev --full-refresh
+
+# 4. Run SCD Type 2 snapshot independently
+dbt snapshot --target dev
+
+# 5. Run CI profile locally or in GitHub Actions
+dbt build --profiles-dir . --target ci
+
+# 6. Generate and serve docs
+dbt docs generate --profiles-dir . --target ci
+dbt docs serve
+```
+
+Connection settings in `profiles.yml` use `{{ env_var(...) }}` placeholders (and GitHub Actions secrets `DBT_HOST`, `DBT_HTTP_PATH`, `DBT_TOKEN` in CI) so credentials are never committed to Git.
+
+---
+
+## Production Considerations
+
+In production, scheduled orchestrators (such as Databricks Workflows/Jobs, dbt Cloud, Airflow, or Dagster) would run incremental builds on a schedule, manage historical backfills/late-arriving data windows explicitly, and enforce CI checks on pull requests.
 
 ---
 
 ## Notes
 
-This is a personal, project-scope implementation built to demonstrate
-analytics-engineering fundamentals on a real warehouse. It is not a
-production-orchestrated pipeline.
+Built as a hands-on analytics engineering project on Databricks to practice incremental `MERGE` semantics, test simulation with `nyctaxi_sim` / `trips_sim`, SCD Type 2 snapshotting, data tests, and CI workflows.
