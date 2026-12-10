@@ -20,24 +20,25 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
       - name: Install dbt-databricks
         run: pip install dbt-databricks
 
       - name: Run dbt build
         run: dbt build --profiles-dir . --target ci
-        
-      - name: Generate dbt docs
-        run: dbt docs generate --profiles-dir . --target ci
 
-      - name: Upload dbt docs artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: dbt-docs
-          path: |
-            target/manifest.json
-            target/catalog.json
-            target/index.html
-          retention-days: 14
+      # - name: Generate dbt docs
+      #   run: dbt docs generate --profiles-dir . --target ci
+
+      # - name: Upload dbt docs artifact
+      #   if: always()
+      #   uses: actions/upload-artifact@v4
+      #   with:
+      #     name: dbt-docs
+      #     path: |
+      #       target/manifest.json
+      #       target/catalog.json
+      #       target/index.html
+      #     retention-days: 14
   

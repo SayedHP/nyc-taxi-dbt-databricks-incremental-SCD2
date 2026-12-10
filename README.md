@@ -11,6 +11,7 @@ Adapted from the layered [nyc-taxi-dbt](https://github.com/OliveriGuido/nyc-taxi
 - **dbt Core** (`dbt-databricks`)
 - **Databricks** (Delta Lake, Unity Catalog — `workspace.taxi_demo`)
 - **Simulated source & base data**: `nyctaxi_sim` source (`workspace.taxi_demo.trips_sim`) seeded/sampled from `samples.nyctaxi.trips`
+- **SCD Type 2 snapshotting, data tests, and CI workflows**: `scd_zones` dbt snapshot (`check` strategy), data quality tests, and GitHub Actions (`ci.yml`)
 
 ---
 
@@ -87,6 +88,28 @@ DESCRIBE HISTORY workspace.taxi_demo.daily_metrics;
 ## How to Run
 
 Run from the project directory (`nyc_taxi_dbt_SCD_Type2`) using your dbt environment (`dbt` or `& "$env:APPDATA\rosetta-dbt-studio\venv\Scripts\dbt.exe"` on Windows):
+
+### PowerShell Environment Variables (`dev`)
+
+Set session environment variables in PowerShell before running `dbt` locally (using `${env:...}` for variable names containing hyphens):
+
+```powershell
+${env:db-host-Datbricks_taxi_demo}     = "<your-workspace-host>"
+${env:db-httppath-Datbricks_taxi_demo} = "<your-sql-warehouse-http-path>"
+${env:db-token-Datbricks_taxi_demo}    = "<your-databricks-pat>"
+${env:db-catalog-Datbricks_taxi_demo}  = "workspace"
+${env:db-schema-Datbricks_taxi_demo}   = "taxi_demo"
+```
+
+### Repository Secrets & Variables (`Settings`)
+
+In your GitHub repository, go to **Settings → Security → Secrets and variables → Actions** and add repository secrets (and variables if needed) for `.github/workflows/ci.yml`:
+
+- `DBT_HOST`
+- `DBT_HTTP_PATH`
+- `DBT_TOKEN`
+
+### dbt Commands
 
 ```bash
 # 1. Verify Databricks connection & profile
