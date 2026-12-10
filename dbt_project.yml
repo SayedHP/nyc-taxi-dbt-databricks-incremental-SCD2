@@ -1,0 +1,24 @@
+name: nyc_taxi_dbt_SCD_Type2
+version: 1.0.0
+profile: nyc_taxi_dbt_SCD_Type2
+model-paths:
+  - models
+analysis-paths:
+  - analyses
+test-paths:
+  - tests
+seed-paths:
+  - seeds
+macro-paths:
+  - macros
+snapshot-paths:
+  - snapshots
+clean-targets:
+  - target
+  - dbt_packages
+models:
+  taxi_dbt:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

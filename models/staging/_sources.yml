@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: nyctaxi
+    database: samples  # en Databricks "database" = catalog
+    schema: nyctaxi
+    tables:
+      - name: trips
+
+  - name: nyctaxi_sim
+    database: workspace
+    schema: taxi_demo
+    tables:
+      - name: trips_sim

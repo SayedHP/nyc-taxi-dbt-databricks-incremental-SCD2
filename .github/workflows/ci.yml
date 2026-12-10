@@ -1,0 +1,28 @@
+name: dbt CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  dbt-build:
+    runs-on: ubuntu-latest
+    env:
+      DBT_HOST: ${{ secrets.DBT_HOST }}
+      DBT_HTTP_PATH: ${{ secrets.DBT_HTTP_PATH }}
+      DBT_TOKEN: ${{ secrets.DBT_TOKEN }}
+    steps:
+      - name: Checkout repository 
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dbt-databricks
+        run: pip install dbt-databricks
+
+      - name: Run dbt build
+        run: dbt build --profiles-dir . --target ci
