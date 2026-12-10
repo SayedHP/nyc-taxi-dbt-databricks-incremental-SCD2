@@ -37,7 +37,7 @@ nyctaxi_sim.trips_sim (source)
 
 | Layer | Object | Materialization | Purpose |
 |-------|--------|-----------------|---------|
-| Source | `nyctaxi_sim.trips_sim` | — | Simulated NYC taxi trips for incremental testing |
+| Source | `nyctaxi_sim.trips_sim` | table | Simulated NYC taxi trips for incremental testing |
 | Staging | `stg_trips` | view | Filtering + derived columns (`pickup_date`, `pickup_hour`, trip duration) |
 | Mart | `daily_metrics` | **incremental** | Daily aggregated KPIs (`total_trips`, revenue, avg fare) via `MERGE` |
 | Mart | `hourly_patterns` | table | Trip patterns by hour of day (`pickup_hour`, `total_trips`) |
@@ -73,6 +73,31 @@ You can inspect whether a run executed a `MERGE` or `CREATE OR REPLACE` in Datab
 ```sql
 DESCRIBE HISTORY workspace.taxi_demo.daily_metrics;
 ```
+#### Testing Incremental `MERGE` (`WHEN MATCHED` & `WHEN NOT MATCHED`):
+
+In the `MERGE` operation on `daily_metrics`, the **source** is the filtered/aggregated incremental staging input from `stg_trips` (fed from `workspace.taxi_demo.trips_sim`) and the **target** is `workspace.taxi_demo.daily_metrics`. 
+
+When a new trip record is added to the **source** table `trips_sim` (and passes `stg_trips` filters: `trip_distance > 0 AND fare_amount > 0 AND fare_amount < 500 AND tpep_pickup_datetime < tpep_dropoff_datetime`), it **inserts** a new row in `daily_metrics` if its `pickup_date` is not yet in the target table (`WHEN NOT MATCHED`), or **updates** the existing daily row in `daily_metrics` if that `pickup_date` already exists (`WHEN MATCHED`).
+
+1. **Test `WHEN NOT MATCHED` (insert a new date):**
+
+   ```sql
+   INSERT INTO workspace.taxi_demo.trips_sim
+     (tpep_pickup_datetime, tpep_dropoff_datetime, trip_distance, fare_amount, pickup_zip, dropoff_zip)
+   VALUES
+     (TIMESTAMP '2016-03-01 10:00:00', TIMESTAMP '2016-03-01 10:15:00', 3.5, 15.00, 10001, 10016);
+   ```
+
+2. **Test `WHEN MATCHED` (update an existing date's metric):**
+
+   ```sql
+   UPDATE workspace.taxi_demo.trips_sim
+   SET fare_amount = fare_amount + 10.00
+   WHERE CAST(tpep_pickup_datetime AS DATE) = DATE '2016-03-01'
+     AND fare_amount + 10.00 < 500;
+   ```
+
+
 
 ### 3. SCD Type 2 Snapshots (`scd_zones`)
 
